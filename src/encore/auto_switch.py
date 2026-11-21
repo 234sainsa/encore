@@ -4,8 +4,24 @@ from __future__ import annotations
 
 import time
 
-from . import Error, profiles, state, switching, usage
+from . import Error, files, profiles, state, switch_signal, switching, usage
 from .lock import Lock
+
+# A refusal that comes this soon after a switch to the account in use was most likely made with the
+# login from before it: sessions and subagents reach the limit together, and their refusals come in
+# a burst. Taken as the new account's own, it switched straight back to the old one.
+SWITCH_GRACE_SEC = 90
+
+
+def _seconds_since_switch_to(name: str, now: float):
+    """Seconds since the last switch to `name`, or None when the last switch went elsewhere."""
+    try:
+        sig = switch_signal.read()
+    except ValueError:
+        return None
+    if not sig or sig.get("to") != name or not sig.get("at"):
+        return None
+    return now - float(sig["at"])
 
 
 def current_threshold() -> float:
@@ -49,6 +65,12 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
     now = time.time()
     ready = {cur: usage.usable_from(cur, now, threshold, timeout=8)[0]}
     if limit_hit and ready[cur] <= now:
+        since = _seconds_since_switch_to(cur, now)
+        if since is not None and since < SWITCH_GRACE_SEC:
+            # The numbers say the new account can be used: the refusal was the old login's.
+            files.log_event(f"usage limit reached {int(since)}s after the switch to '{cur}': "
+                            "taken as the old login's; no switch")
+            return None
         ready[cur] = now + 5 * 3600  # it did stop at the limit, though the numbers do not show it yet
     if ready[cur] <= now:
         return None

@@ -129,6 +129,30 @@ def type_into(pid: int, sig: dict, session: str, transcript_path=None) -> bool:
     if not switch_signal.first_notice(f"pid{pid}", sig["seq"]):
         return False  # already typed into for this switch
     deadline = time.time() + float(cfg.get("wait_sec") or 600)
+    with session_typing.console_turn(pid, deadline, session) as turn:
+        if not turn:
+            files.log_event(f"on-switch session={session}: gave up (another encore kept typing into it)")
+            return False
+        if _superseded(sig, session):
+            return False
+        return _type_due(pid, sig, session, transcript_path, commands, resume, deadline)
+
+
+def _superseded(sig: dict, session: str) -> bool:
+    """True (and logged) when a newer switch came: its own process types into the session."""
+    now = _current_switch()
+    if now and int(now.get("seq") or 0) > int(sig["seq"]):
+        files.log_event(f"on-switch session={session}: switch {now['seq']} came after {sig['seq']}; "
+                        "leaving the session to it")
+        return True
+    return False
+
+
+def _type_due(pid: int, sig: dict, session: str, transcript_path, commands: list, resume: str,
+              deadline: float) -> bool:
+    """The body of type_into, run while this process has the session's console to itself."""
+    from . import session_typing  # Windows only (ctypes)
+
     path = transcript_path or transcript.of_pid(pid)  # `after-switch` knows only the pid
     # A session stopped at the old login's limit waits for that limit to reset. Cancel the wait
     # (Esc) and send the continue text, so it goes on with the new login now.
@@ -140,6 +164,8 @@ def type_into(pid: int, sig: dict, session: str, transcript_path=None) -> bool:
         # Cancel the wait with the first command: while it lasts, typed commands would only be
         # queued. type_one presses Esc only once the main conversation is on screen (on a subagent
         # shown instead, Esc would stop that subagent).
+        if _superseded(sig, session):
+            return stopped
         if not _type_command(pid, text, deadline, session, cancel_wait=waiting):
             return stopped
         waiting = False
@@ -166,6 +192,8 @@ def type_into(pid: int, sig: dict, session: str, transcript_path=None) -> bool:
             return False
         # Both are checked after the commands, so that a note or a refusal that came just after
         # the switch counts too.
+    if _superseded(sig, session):
+        return True  # the newer switch's process sends the continue text once
     session_typing.type_one(pid, resume, deadline, session, cancel_wait=True)
     return True
 
@@ -219,8 +247,10 @@ def watch_one(pid: int) -> None:
             return
         files.log_event(f"on-switch session=pid{pid}: the model was told the old login's limit was reached "
                         "(a later turn)")
-        session_typing.type_one(pid, resume, time.time() + float(on_switch.config().get("wait_sec") or 600),
-                                f"pid{pid}", cancel_wait=True)
+        deadline = time.time() + float(on_switch.config().get("wait_sec") or 600)
+        with session_typing.console_turn(pid, deadline, f"pid{pid}") as turn:
+            if turn and not _superseded(sig, f"pid{pid}"):
+                session_typing.type_one(pid, resume, deadline, f"pid{pid}", cancel_wait=True)
         return
 
 

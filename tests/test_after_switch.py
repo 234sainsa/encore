@@ -138,6 +138,26 @@ class AfterSwitchTypingTests(Base):
         after_switch.type_into(11, dict(self.sig, seq=4), "s1")
         self.assertEqual(self.typed, [(11, "/remote-control"), (12, "/remote-control"), (11, "/remote-control")])
 
+    def test_an_older_switch_leaves_the_session_to_a_newer_one(self):
+        # Two switches close together: the older one's process types nothing once the newer came.
+        files.write_json(switch_signal.path(), dict(self.sig, seq=4))
+        self.assertFalse(after_switch.type_into(11, self.sig, "s1"))
+        self.assertEqual(self.typed, [])
+
+    def test_one_process_types_into_a_session_at_a_time(self):
+        from encore import paths
+        folder = paths.home() / "seen"
+        folder.mkdir(parents=True, exist_ok=True)
+        lock = folder / "typing-pid11.lock"
+        lock.write_text(str(os.getpid()), encoding="ascii")  # another encore, still running
+        with self.session_typing.console_turn(11, time.time() + 1.5, "s1") as turn:
+            self.assertFalse(turn)
+        self.assertTrue(lock.exists())  # still the other one's
+        lock.write_text("4000000000", encoding="ascii")  # left by a process that ended
+        with self.session_typing.console_turn(11, time.time() + 5, "s1") as turn:
+            self.assertTrue(turn)
+        self.assertFalse(lock.exists())
+
     def make_session(self, pid, agent_records, agent_mtime):
         # Claude Code's files: sessions/<pid>.json, the transcript, and one subagent's transcript.
         (self.cfg / "sessions").mkdir(exist_ok=True)

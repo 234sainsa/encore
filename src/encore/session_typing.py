@@ -5,9 +5,52 @@ Windows only (it uses win_console). Import it on Windows code paths only.
 """
 from __future__ import annotations
 
+import os
 import time
+from contextlib import contextmanager
 
-from . import files, screen, win_console
+from . import files, paths, screen, win_console
+
+
+@contextmanager
+def console_turn(pid: int, deadline: float, session: str = ""):
+    """Let one encore process at a time type into the session of `pid`. Yields False when the
+    turn did not come before the deadline.
+
+    Two switches close together start two processes for the same session (the FileChanged hook
+    and `after-switch` of each switch). Typing at once, they mixed their keys, each sent the
+    continue text, and a /remote-control queued by one opened its dialog after the other had
+    stopped watching, so nobody closed it."""
+    folder = paths.home() / "seen"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"typing-pid{pid}.lock"
+    got = told = False
+    while time.time() < deadline:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            got = True
+            break
+        except FileExistsError:
+            pass
+        try:
+            holder = int(path.read_text(encoding="ascii").strip() or 0)
+            age = time.time() - path.stat().st_mtime
+        except (OSError, ValueError):
+            holder, age = 0, 0.0
+        if (holder and win_console.started_at(holder) is None) or (not holder and age > 10):
+            path.unlink(missing_ok=True)  # left behind by a process that ended
+            continue
+        if not told:
+            files.log_event(f"on-switch session={session}: another encore is typing into it; waiting")
+            told = True
+        time.sleep(1.0)
+    try:
+        yield got
+    finally:
+        if got:
+            path.unlink(missing_ok=True)
 
 
 def limit_wait_on_screen(pid: int) -> bool:

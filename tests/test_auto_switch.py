@@ -47,6 +47,19 @@ class AutoTests(Base):
         self.assertIsNone(auto_switch.switch_if_at_limit(limit_hit=True))
         self.assertEqual(profiles.current_profile(), "b")
 
+    def test_a_refusal_just_after_a_switch_is_the_old_logins(self):
+        # Several sessions reach the limit together: the first refusal switches, the next ones in
+        # the same burst were made with the old login and must not switch back.
+        self.full("a", 2)
+        self.full("b", 1)
+        self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "c")
+        self.assertIsNone(auto_switch.switch_if_at_limit(limit_hit=True))
+        self.assertEqual(profiles.current_profile(), "c")
+        # Later, a refusal is the account's own.
+        sig = files.read_json(switch_signal.path())
+        files.write_json(switch_signal.path(), dict(sig, at=sig["at"] - auto_switch.SWITCH_GRACE_SEC - 1))
+        self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "b")
+
     def test_100_percent_alone_does_not_switch(self):
         # Anthropic shows 100% a while before it refuses requests: use the account up first.
         self.full("a", 2)
@@ -60,6 +73,8 @@ class AutoTests(Base):
         self.assertEqual(profiles.current_profile(), "a")
 
     def test_stop_failure_hook_switches_without_numbers(self):
+        sig = files.read_json(switch_signal.path())  # the switch to 'a' in setUp: long ago
+        files.write_json(switch_signal.path(), dict(sig, at=sig["at"] - auto_switch.SWITCH_GRACE_SEC - 1))
         payload = json.dumps({"hook_event_name": "StopFailure", "error": "rate_limit"})
         with mock.patch("sys.stdin", io.StringIO(payload)):
             hooks.stop_failure()
