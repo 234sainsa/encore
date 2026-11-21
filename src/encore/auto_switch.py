@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from . import Error, dead_logins, files, profiles, state, switch_signal, switching, usage
+from . import Error, dead_logins, files, limit_wait, profiles, state, switch_signal, switching, usage
 from .lock import Lock
 
 # A refusal that comes this soon after a switch to the account in use was most likely made with the
@@ -42,25 +42,22 @@ def configure(on: bool, threshold: float | None) -> dict:
 
 def switch_if_at_limit(limit_hit: bool = False) -> str | None:
     """When the account in use is at its limit, move to the saved account that can be used first.
+    At a real refusal with the automatic switch off, or with no account better, stay and begin a
+    wait (limit_wait).
 
     Called by the StopFailure hook (limit_hit=True: Claude Code was really refused) and, only when
     a threshold below 100% is set, by the watcher (`auto-check`). At 100% the numbers alone never
     switch: Anthropic shows 100% a while before it refuses requests, and the rest of the account
     would go unused. The numbers come from Anthropic: the status line keeps the numbers of the
     last request that worked. Returns the new account."""
-    st = state.load()
-    if not st["auto"].get("enabled", True):
-        return None
+    enabled = state.load()["auto"].get("enabled", True)
     threshold = current_threshold()
-    if not limit_hit and threshold >= 100:
+    if not limit_hit and (not enabled or threshold >= 100):
         return None  # wait until Claude Code is really refused (StopFailure)
     with Lock():
         cur = profiles.sync_back()
     if not cur:
         return None  # the login in use is not saved: leave it alone
-    names = profiles.profile_names()
-    if len(names) < 2:
-        return None
     # The usage requests run without the lock: they can take a while.
     now = time.time()
     ready = {cur: usage.usable_from(cur, now, threshold, timeout=8)[0]}
@@ -71,13 +68,19 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
             files.log_event(f"usage limit reached {int(since)}s after the switch to '{cur}': "
                             "taken as the old login's; no switch")
             return None
-        ready[cur] = now + 5 * 3600  # it did stop at the limit, though the numbers do not show it yet
+        ready[cur] = limit_wait.reset_guess(cur, now)  # it did stop at the limit, though the numbers do not show it yet
     if ready[cur] <= now:
         return None
-    names = [n for n in names if n == cur or not dead_logins.is_dead(n)]  # they need /login first
+    if not enabled:  # only a real refusal gets here: stay, tell the person, go on when it resets
+        limit_wait.begin(cur, ready[cur], limit_wait.WHY_OFF)
+        return None
+    # The others with an expired login need /login first.
+    names = [n for n in profiles.profile_names() if n == cur or not dead_logins.is_dead(n)]
     ready.update({n: usage.usable_from(n, now, threshold, timeout=8)[0] for n in names if n != cur})
     best = min(names, key=lambda n: (ready[n], n))
     if ready[best] >= ready[cur]:
+        if limit_hit:
+            limit_wait.begin(cur, ready[cur], limit_wait.WHY_NOWHERE)
         return None  # no account is better than the one in use
     with Lock():
         if profiles.current_profile() != cur:

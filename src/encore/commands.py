@@ -180,7 +180,8 @@ def cmd_usage(name: str | None) -> None:
 
 def auto_description(a: dict) -> str:
     if not a.get("enabled", True):
-        return "Automatic switch: off (turn on: encore auto on)"
+        return ("Automatic switch: off - at the usage limit, encore stays, notifies you, and continues "
+                "the sessions that stopped when the limit resets (turn on: encore auto on)")
     threshold = float(a.get("threshold") or 100)
     when = ("when Claude Code stops at the usage limit" if threshold >= 100
             else f"when the account in use reaches {threshold:.0f}% of a limit")
@@ -206,6 +207,11 @@ def cmd_on_switch(action: str, text: list) -> None:
         print(f"If the session had stopped at a usage limit, also: {cur['continue_text']}")
     else:
         print("If the session had stopped at a usage limit: nothing (continue is off)")
+    if cur["after_limit_text"]:
+        print(f"When encore stayed at a usage limit and it reset, typed into the sessions that stopped: "
+              f"{cur['after_limit_text']}")
+    else:
+        print("When encore stayed at a usage limit and it reset: nothing (after-limit is off)")
     if not IS_WIN:
         print("(Typing into sessions works on Windows only. Here the model is told about the switch instead.)")
 

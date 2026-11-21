@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from support import Base
-from encore import Error, auto_switch, commands, dead_logins, files, hooks, profiles, state, statusline, \
+from encore import Error, auto_switch, commands, dead_logins, files, hooks, limit_wait, profiles, state, statusline, \
     switch_signal, usage, watcher
 
 
@@ -99,11 +99,47 @@ class AutoTests(Base):
         self.assertIsNone(auto_switch.switch_if_at_limit())
         self.assertEqual(profiles.current_profile(), "a")
 
-    def test_off_does_nothing(self):
+    def test_off_stays_and_starts_one_waiter_for_a_burst(self):
         self.quiet(commands.cmd_auto, False, None)
         self.full("a", 2)
+        self.assertIsNone(auto_switch.switch_if_at_limit())  # the numbers alone: nothing
+        self.assertIsNone(limit_wait.current())
+        for _ in range(3):  # sessions and subagents are refused together
+            self.assertIsNone(auto_switch.switch_if_at_limit(limit_hit=True))
+        self.assertEqual(profiles.current_profile(), "a")
+        w = limit_wait.current()
+        self.assertEqual((w["account"], w["why"]), ("a", limit_wait.WHY_OFF))
+        self.assertAlmostEqual(w["until"], time.time() + 2 * 3600, delta=5)
+        self.assertEqual(self.started.count("limit-wait"), 1)
+        # A waiter that stopped writing is gone: the next refusal starts a new one.
+        with state.edit() as st:
+            st["limit_wait"]["alive"] -= limit_wait.ALIVE_SEC + 1
+        auto_switch.switch_if_at_limit(limit_hit=True)
+        self.assertEqual(self.started.count("limit-wait"), 2)
+
+    def test_off_without_numbers_waits_for_the_fullest_limit(self):
+        self.quiet(commands.cmd_auto, False, None)
+        sig = files.read_json(switch_signal.path())  # the switch to 'a' in setUp: long ago
+        files.write_json(switch_signal.path(), dict(sig, at=sig["at"] - auto_switch.SWITCH_GRACE_SEC - 1))
+        resets = time.time() + 1800
+        usage.record_usage("a", [{"label": "5h", "pct": 97.0, "resets": resets},
+                                 {"label": "7d", "pct": 40.0, "resets": time.time() + 86400}])
+        self.assertIsNone(auto_switch.switch_if_at_limit(limit_hit=True))
+        self.assertEqual(limit_wait.current()["until"], int(resets))
+
+    def test_no_better_account_stays_and_waits(self):
+        self.full("a", 1)
+        self.full("b", 2)
+        self.full("c", 3)
         self.assertIsNone(auto_switch.switch_if_at_limit(limit_hit=True))
         self.assertEqual(profiles.current_profile(), "a")
+        self.assertEqual(limit_wait.current()["why"], limit_wait.WHY_NOWHERE)
+
+    def test_statusline_shows_the_wait(self):
+        until = time.time() + 3600
+        text = statusline.status_text("a", None, None, (), until)
+        self.assertIn("上限で止まっています", text)
+        self.assertNotIn("上限で", statusline.status_text("a", None, None, (), time.time() - 1))
 
     def test_stop_failure_hook_switches_without_numbers(self):
         sig = files.read_json(switch_signal.path())  # the switch to 'a' in setUp: long ago

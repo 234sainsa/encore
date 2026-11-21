@@ -47,8 +47,8 @@ You do not need these for the automatic switch.
 | `encore list` | List profiles (`*` = in use) |
 | `encore usage [name]` | Show the 5-hour and weekly usage |
 | `encore add <name>` / `save <name>` | Add another account / save the current login |
-| `encore auto off` / `auto on [--threshold <percent>]` | Turn the automatic switch off / on (on by default). By default it switches when Claude Code really stops: an account can still be used for a while at 100%. With `--threshold 90` it switches early, at 90%. |
-| `encore on-switch ...` | Change what is typed into sessions after a switch |
+| `encore auto off` / `auto on [--threshold <percent>]` | Turn the automatic switch off / on (on by default). By default it switches when Claude Code really stops: an account can still be used for a while at 100%. With `--threshold 90` it switches early, at 90%. Off, encore stays at the limit and waits for it (see below). |
+| `encore on-switch ...` | Change what is typed into sessions after a switch, or after a limit that encore waited for resets |
 | `encore install` / `uninstall` | Add / remove the status line and hooks |
 | `encore rename <old> <new>` / `remove <name>` | Rename / delete a profile |
 
@@ -62,6 +62,16 @@ On Windows, encore also types into each session that was running before the swit
 - If the session, or one of its subagents, had stopped at the usage limit: a message asking Claude to continue, and to let subagents that stopped go on from where they stopped. Only this message reaches Claude.
 
 Anything you were typing is kept. While a subagent is shown in the session, encore waits until you go back to the main conversation (what it types would go to that subagent). Change what is typed with `encore on-switch set ...`, `on-switch continue "<text>"`, or `on-switch clear`.
+
+## When encore stays at the limit
+
+With the automatic switch off (`encore auto off`), or when no saved account can be used sooner, encore stays on the account when Claude Code stops at the usage limit, and:
+
+- shows a desktop notification, once for all the sessions that stopped together, with when the limit resets;
+- shows `上限で止まっています（<time> ごろ戻る）` in the status line;
+- when the limit resets (Windows), types a message into each session that, or whose subagent, stopped at the limit, asking Claude to continue. Change it with `encore on-switch after-limit "<text>"`, or turn it off with `on-switch after-limit off`. Elsewhere, a second notification says that the limit reset.
+
+If you switch to another account during the wait, the switch continues the sessions instead.
 
 ## Notes
 

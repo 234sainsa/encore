@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import IS_WIN, Error, VERSION, after_switch, commands, hooks, setup_menu, statusline, watcher
+from . import IS_WIN, Error, VERSION, after_reset, after_switch, commands, hooks, setup_menu, statusline, watcher
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--threshold", type=float,
                    help="switch early, at this percent of a limit (default 100 = when Claude Code stops at the limit)")
     x = sub.add_parser("on-switch", help="what to type into running sessions after a switch")
-    x.add_argument("action", nargs="?", default="show", choices=["show", "set", "add", "clear", "continue", "reset"])
+    x.add_argument("action", nargs="?", default="show", choices=["show", "set", "add", "clear", "continue", "after-limit", "reset"])
     x.add_argument("text", nargs="*")
     sub.add_parser("install", help="add the status line and StopFailure hook to settings.json")
     sub.add_parser("uninstall", help="remove them again")
@@ -54,6 +54,10 @@ def build_parser() -> argparse.ArgumentParser:
     x = sub.add_parser("after-switch", help=argparse.SUPPRESS)
     x.add_argument("--pid", type=int)
     x.add_argument("--watch", type=int)
+    # Run by encore itself, in the background while it stays at the usage limit.
+    x = sub.add_parser("limit-wait", help=argparse.SUPPRESS)
+    x.add_argument("--pid", type=int)
+    x.add_argument("--since", type=int)
     return p
 
 
@@ -111,6 +115,12 @@ def run(a: argparse.Namespace) -> int:
             after_switch.type_into_one(a.pid)
         else:
             after_switch.type_into_all()
+    elif a.cmd == "limit-wait":
+        if a.pid:
+            if IS_WIN:
+                after_reset.type_into_one(a.pid, a.since or 0)
+        else:
+            after_reset.run()
     return 0
 
 
