@@ -37,10 +37,13 @@ def current():
     return w if isinstance(w, dict) and w.get("account") else None
 
 
-def begin(name: str, until: float, why: str) -> bool:
+def begin(name: str, until: float, why: str, refused=()) -> bool:
     """Called at a refusal at the limit when encore stays on `name`. True when it began a new wait
-    (and started its waiter); False when the waiter of this wait is running already."""
+    (and started its waiter); False when the waiter of this wait is running already. `refused`:
+    accounts left out because Anthropic refused their saved login (the notification names them)."""
     now = time.time()
+    if until == usage.NEVER:  # the login in use itself was refused: Claude Code will say so
+        until = now + GUESS_SEC
     until = max(until, now + MIN_WAIT_SEC)
     with Lock():
         w = current()
@@ -48,7 +51,7 @@ def begin(name: str, until: float, why: str) -> bool:
             return False
         with state.edit() as st:
             st["limit_wait"] = {"account": name, "since": int(now), "until": int(until),
-                                "alive": int(now), "why": why}
+                                "alive": int(now), "why": why, "refused": list(refused)}
     files.log_event(f"staying on '{name}' at its usage limit ({why}); waiting until {usage.fmt_time(until)}")
     background.start("limit-wait")
     return True

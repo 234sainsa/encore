@@ -14,6 +14,13 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 OAUTH_BETA = "oauth-2025-04-20"
 USER_AGENT = f"encore/{VERSION}"
 
+NEVER = float("inf")  # usable_from of an account whose saved login was refused
+
+
+class LoginRefused(Error):
+    """Anthropic refused the saved access token (HTTP 401): the login no longer works, though its
+    time is not up (Claude Code would show "Login expired")."""
+
 
 def iso_to_epoch(text):
     if not text:
@@ -25,7 +32,7 @@ def iso_to_epoch(text):
 
 
 def fmt_time(epoch) -> str:
-    if not epoch:
+    if not epoch or epoch == NEVER:
         return "?"
     t = datetime.fromtimestamp(epoch)
     now = datetime.now()
@@ -47,6 +54,8 @@ def fetch_usage(access_token: str, timeout: float = 15) -> dict:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise LoginRefused("usage request failed: HTTP 401 (the saved login was refused)") from None
         raise Error(f"usage request failed: HTTP {e.code}") from None
     except urllib.error.URLError as e:
         raise Error(f"usage request failed: {e.reason}") from None
@@ -106,7 +115,8 @@ def usable_from(name: str, now: float, threshold: float = 100.0, timeout: float 
 
     An account counts as used up while a limit is at `threshold` percent or more. The numbers come
     from Anthropic when the saved access token still works, otherwise from the last numbers
-    encore saw for that account (status line, `usage`)."""
+    encore saw for that account (status line, `usage`). NEVER when Anthropic refused the saved
+    login: switching to it would only end in "Login expired"."""
     windows, source = None, "no numbers yet"
     oauth = profiles.load_secret(name).get("claudeAiOauth") or {}
     if (oauth.get("expiresAt") or 0) / 1000 > now + 60:
@@ -114,6 +124,8 @@ def usable_from(name: str, now: float, threshold: float = 100.0, timeout: float 
             windows = windows_from_api(fetch_usage(oauth["accessToken"], timeout))
             record_usage(name, windows)
             source = "now"
+        except LoginRefused:
+            return NEVER, "the saved login was refused (HTTP 401; it needs /login)"
         except Error:
             pass
     if windows is None:

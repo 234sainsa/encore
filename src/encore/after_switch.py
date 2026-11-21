@@ -54,8 +54,12 @@ def _old_limit_note(sig: dict) -> str:
     """A "usage limit reached" note that Claude Code adds to the same turn was written for the old
     login; the model would otherwise wind down and stop. After a switch away from an expired login,
     the user has to hear that it needs /login."""
-    note = (f"If a note in this turn says the usage limit was reached, it was about '{sig.get('from')}', the "
-            "login from before the switch, and does not apply now. ")
+    if sig.get("at_limit"):
+        note = (f"'{sig.get('to')}' is at its usage limit too: encore waits until it resets, then asks the "
+                "sessions that stopped to continue. ")
+    else:
+        note = (f"If a note in this turn says the usage limit was reached, it was about '{sig.get('from')}', the "
+                "login from before the switch, and does not apply now. ")
     if auto_switch.EXPIRED_WHY in str(sig.get("why")):
         note += (f"The saved login of '{sig.get('from')}' has expired (\"Login expired\"); the user has to run "
                  "/login with that account before encore can switch to it again. ")
@@ -128,7 +132,9 @@ def type_into(pid: int, sig: dict, session: str, transcript_path=None) -> bool:
 
     cfg = on_switch.config()
     commands = list(cfg.get("commands") or [])
-    resume = cfg.get("continue_text") or ""
+    # Back on a login at its limit (away from an expired one): a continue now would only be refused
+    # again. The wait for that limit (limit_wait) types the after-limit text when it resets.
+    resume = "" if sig.get("at_limit") else cfg.get("continue_text") or ""
     if not commands and not resume:
         return False
     if not switch_signal.first_notice(f"pid{pid}", sig["seq"]):
@@ -223,7 +229,7 @@ def watch_one(pid: int) -> None:
     sig = _current_switch()
     resume = on_switch.config().get("continue_text") or ""
     born = win_console.started_at(pid)
-    if sig is None or not resume or born is None:
+    if sig is None or sig.get("at_limit") or not resume or born is None:
         return
     at = float(sig.get("at") or 0)
     seen = None

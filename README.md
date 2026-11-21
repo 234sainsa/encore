@@ -65,7 +65,7 @@ Anything you were typing is kept. While a subagent is shown in the session, enco
 
 ## When encore stays at the limit
 
-With the automatic switch off (`encore auto off`), or when no saved account can be used sooner, encore stays on the account when Claude Code stops at the usage limit, and:
+With the automatic switch off (`encore auto off`), or when no saved account can be used sooner, encore stays on the account when Claude Code stops at the usage limit. A saved account whose login no longer works (Claude Code said "Login expired" with it, or Anthropic refuses it) is never switched to until you run `/login` with it. If Claude Code finds the new login expired right after a switch, encore goes back to the account before it, even when that one is at its limit. Then encore:
 
 - shows a desktop notification, once for all the sessions that stopped together, with when the limit resets;
 - shows `上限で止まっています（<time> ごろ戻る）` in the status line;

@@ -24,16 +24,20 @@ def ensure_exists() -> None:
         files.write_json(path(), {"seq": 0})
 
 
-def announce(before, after: str, why: str) -> None:
-    """Tell running sessions (through the FileChanged hook) that the login changed."""
+def announce(before, after: str, why: str, at_limit: bool = False) -> None:
+    """Tell running sessions (through the FileChanged hook) that the login changed. `at_limit`:
+    the new login is at its usage limit too (sessions are not asked to continue until it resets)."""
     old = files.read_json(path(), {}) or {}
-    files.write_json(path(), {
+    sig = {
         "seq": int(old.get("seq") or 0) + 1,
         "at": int(time.time()),
         "from": before,
         "to": after,
         "why": why,
-    })
+    }
+    if at_limit:
+        sig["at_limit"] = True
+    files.write_json(path(), sig)
 
 
 def read():

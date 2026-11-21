@@ -88,7 +88,8 @@ def cmd_use_soonest() -> None:
     if not rows:
         raise Error("no saved account logins")
     for at, name, source in rows:
-        when = "usable now" if at <= now else f"usable from {usage.fmt_time(at)}"
+        when = ("usable now" if at <= now else "needs /login" if at == usage.NEVER
+                else f"usable from {usage.fmt_time(at)}")
         print(f"  {name:<16} {when:<24} ({source})")
     at, name, _ = rows[0]
     if name == profiles.current_profile():

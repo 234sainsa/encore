@@ -63,7 +63,7 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
     ready = {cur: usage.usable_from(cur, now, threshold, timeout=8)[0]}
     if limit_hit and ready[cur] <= now:
         since = _seconds_since_switch_to(cur, now)
-        if since is not None and since < SWITCH_GRACE_SEC:
+        if since is not None and since < SWITCH_GRACE_SEC and not _came_from_expired_login():
             # The numbers say the new account can be used: the refusal was the old login's.
             files.log_event(f"usage limit reached {int(since)}s after the switch to '{cur}': "
                             "taken as the old login's; no switch")
@@ -77,10 +77,13 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
     # The others with an expired login need /login first.
     names = [n for n in profiles.profile_names() if n == cur or not dead_logins.is_dead(n)]
     ready.update({n: usage.usable_from(n, now, threshold, timeout=8)[0] for n in names if n != cur})
+    refused = [n for n in names if n != cur and ready[n] == usage.NEVER]
+    if refused:
+        files.log_event(f"not switching to {refused}: Anthropic refused the saved login (it needs /login)")
     best = min(names, key=lambda n: (ready[n], n))
     if ready[best] >= ready[cur]:
         if limit_hit:
-            limit_wait.begin(cur, ready[cur], limit_wait.WHY_NOWHERE)
+            limit_wait.begin(cur, ready[cur], limit_wait.WHY_NOWHERE, refused)
         return None  # no account is better than the one in use
     with Lock():
         if profiles.current_profile() != cur:
@@ -92,10 +95,22 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
 EXPIRED_WHY = "has expired"  # in the `why` of a switch away from an expired login
 
 
+def _came_from_expired_login() -> bool:
+    """True when the last switch left an expired login. A usage-limit refusal soon after it is the
+    new account's own: the old login could only have been refused with "Login expired"."""
+    try:
+        sig = switch_signal.read() or {}
+    except ValueError:
+        return False
+    return EXPIRED_WHY in str(sig.get("why"))
+
+
 def leave_expired_login() -> str | None:
     """Called by the StopFailure hook when Claude Code was refused with "Login expired": mark the
-    login in use, and move back to the account the last switch came from, or another saved account,
-    when one can be used now. With none, stay (only /login helps). Returns the new account."""
+    login in use, and move back to the account the last switch came from, or another saved account
+    with a working login. One that can be used now comes first; when all of them are at their limit,
+    encore still moves (the expired login never works again until /login) and waits for that limit
+    (limit_wait) instead of asking the sessions to continue. With none, stay. Returns the new account."""
     with Lock():
         cur = profiles.sync_back()
     if not cur:
@@ -116,13 +131,19 @@ def leave_expired_login() -> str | None:
         return None
     came_from = sig.get("from") if sig.get("to") == cur else None
     others = [n for n in profiles.profile_names() if n != cur and not dead_logins.is_dead(n)]
-    usable = [n for n in others if usage.usable_from(n, now, current_threshold(), timeout=8)[0] <= now]
-    if not usable:
-        files.log_event(f"no other account can be used now; staying on '{cur}'")
+    ready = {n: usage.usable_from(n, now, current_threshold(), timeout=8)[0] for n in others}
+    others = [n for n in others if ready[n] != usage.NEVER]
+    if not others:
+        files.log_event(f"no other saved account has a working login; staying on '{cur}'")
         return None
-    best = came_from if came_from in usable else sorted(usable)[0]
+    # Usable now first; then the account the switch came from; then the first to reset.
+    best = min(others, key=lambda n: (ready[n] > now, n != came_from, ready[n], n))
+    at_limit = ready[best] > now
     with Lock():
         if profiles.current_profile() != cur:
             return None  # someone switched in the meantime
-        switching.switch_to(best, why=f"auto: the login of '{cur}' {EXPIRED_WHY} (run /login with it)")
+        switching.switch_to(best, why=f"auto: the login of '{cur}' {EXPIRED_WHY} (run /login with it)"
+                            + (f"; '{best}' is at its usage limit" if at_limit else ""), at_limit=at_limit)
+    if at_limit:
+        limit_wait.begin(best, ready[best], limit_wait.WHY_NOWHERE)
     return best

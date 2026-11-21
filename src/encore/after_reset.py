@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 
-from . import IS_WIN, background, files, limit_wait, on_switch, profiles, switch_signal, toast, transcript, usage
+from . import IS_WIN, background, dead_logins, files, limit_wait, on_switch, profiles, switch_signal, toast, transcript, usage
 
 POLL_SEC = 60    # how often the waiter looks at the wait (and says it is alive)
 SLACK_SEC = 60   # how long past the reset it waits before asking Anthropic whether the limit reset
@@ -21,8 +21,13 @@ def run() -> None:
         return
     name, until = w["account"], float(w["until"])
     text = on_switch.config().get("after_limit_text") or ""
-    head = ("自動の切り替えは止めてあります。" if w.get("why") == limit_wait.WHY_OFF
-            else "切り替えられるアカウントがありません。")
+    no_login = sorted((set(dead_logins.names()) | set(w.get("refused") or [])) - {name})
+    if w.get("why") == limit_wait.WHY_OFF:
+        head = "自動の切り替えは止めてあります。"
+    elif no_login:
+        head = f"{'・'.join(no_login)} はログインが切れているので切り替えません（{no_login[0]} で /login）。"
+    else:
+        head = "切り替えられるアカウントがありません。"
     tail = ("戻ったら、止まった会話に続きを打ちます。" if IS_WIN and text else "戻ったらお知らせします。")
     toast.show(f"encore: {name} が使用量の上限です", f"{head}{usage.fmt_time(until)} ごろ戻ります。{tail}")
     while True:
@@ -37,8 +42,8 @@ def run() -> None:
         if now < until + SLACK_SEC:
             continue
         again, source = usage.usable_from(name, now, timeout=8)
-        if again <= now:
-            break
+        if again <= now or again == usage.NEVER:
+            break  # NEVER: the login in use was refused; Claude Code tells the person (/login)
         until = again  # still at a limit (e.g. the weekly one under the 5-hour one)
         limit_wait.keep_alive(w, until)
         files.log_event(f"limit wait on '{name}': still at a limit ({source}); waiting until {usage.fmt_time(until)}")

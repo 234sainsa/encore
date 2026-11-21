@@ -138,6 +138,15 @@ class AfterSwitchTypingTests(Base):
         after_switch.type_into(11, dict(self.sig, seq=4), "s1")
         self.assertEqual(self.typed, [(11, "/remote-control"), (12, "/remote-control"), (11, "/remote-control")])
 
+    def test_back_on_a_login_at_its_limit_types_no_continue_text(self):
+        # Away from an expired login to one at its limit: continuing now would only be refused
+        # again (the wait for that limit continues the sessions when it resets).
+        sig = dict(self.sig, at_limit=True)
+        with mock.patch.object(self.session_typing, "limit_wait_on_screen", lambda pid: True):
+            self.assertFalse(after_switch.type_into(11, sig, "s1"))
+        self.assertEqual(self.typed, [(11, "/remote-control")])
+        self.assertEqual(self.started, [])  # no watch for the old limit note either
+
     def test_an_older_switch_leaves_the_session_to_a_newer_one(self):
         # Two switches close together: the older one's process types nothing once the newer came.
         files.write_json(switch_signal.path(), dict(self.sig, seq=4))

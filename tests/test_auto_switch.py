@@ -85,13 +85,50 @@ class AutoTests(Base):
         profiles.sync_back()
         self.assertEqual(dead_logins.names(), [])
 
-    def test_an_expired_login_stays_when_no_other_account_can_be_used(self):
+    def test_an_expired_login_goes_back_to_a_limit_and_waits_there(self):
+        # 'a' at its limit -> 'c' -> "Login expired": back to 'a' though it is at its limit (the
+        # expired login never works), without asking the sessions to continue until it resets.
         self.full("a", 2)
-        self.full("b", 1)
+        self.full("b", 3)
         self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "c")
+        self.started.clear()
         self.expired_hook()
-        self.assertEqual(profiles.current_profile(), "c")  # 'a' and 'b' are at their limits
+        self.assertEqual(profiles.current_profile(), "a")
         self.assertEqual(dead_logins.names(), ["c"])
+        self.assertTrue(files.read_json(switch_signal.path()).get("at_limit"))
+        self.assertEqual(limit_wait.current()["account"], "a")
+        self.assertEqual(self.started.count("limit-wait"), 1)
+        # More refusals of 'a' at once: no switch to the expired 'c', no second waiter.
+        for _ in range(3):
+            self.assertIsNone(auto_switch.switch_if_at_limit(limit_hit=True))
+        self.assertEqual(profiles.current_profile(), "a")
+        self.assertEqual(self.started.count("limit-wait"), 1)
+
+    def test_an_expired_login_stays_when_no_other_login_works(self):
+        self.full("a", 2)
+        self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "b")
+        dead_logins.mark("a")
+        dead_logins.mark("c")
+        self.expired_hook()
+        self.assertEqual(profiles.current_profile(), "b")
+        self.assertEqual(sorted(dead_logins.names()), ["a", "b", "c"])
+
+    def test_a_refused_saved_login_is_not_switched_to(self):
+        # Anthropic refuses the saved login of 'b' and 'c' (HTTP 401): switching there would end
+        # in "Login expired". Stay on 'a' and wait for its limit.
+        self.full("a", 2)
+        refused = {"b", "c"}
+
+        def fetch(token, timeout=15):
+            if token in ("access-b1", "access-c1"):
+                raise usage.LoginRefused("HTTP 401")
+            raise Error("offline")
+
+        with mock.patch.object(usage, "fetch_usage", fetch):
+            self.assertIsNone(auto_switch.switch_if_at_limit(limit_hit=True))
+        self.assertEqual(profiles.current_profile(), "a")
+        w = limit_wait.current()
+        self.assertEqual((w["account"], set(w["refused"])), ("a", refused))
 
     def test_100_percent_alone_does_not_switch(self):
         # Anthropic shows 100% a while before it refuses requests: use the account up first.
