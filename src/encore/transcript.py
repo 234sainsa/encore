@@ -120,7 +120,8 @@ def _epoch(stamp) -> float:
 
 
 def stopped_at_limit(transcript_path) -> bool:
-    """True when the conversation's last exchange is a usage-limit error (the session is waiting)."""
+    """True when the conversation's last exchange is a usage-limit error (the session is waiting),
+    or "Login expired" (encore had switched to a login that no longer works, then away from it)."""
     for line in reversed(_tail_lines(transcript_path)):
         try:
             e = json.loads(line)
@@ -130,5 +131,5 @@ def stopped_at_limit(transcript_path) -> bool:
             continue
         if e.get("type") == "user" and _is_local_record(e):
             continue
-        return bool(e.get("isApiErrorMessage")) and e.get("error") == "rate_limit"
+        return bool(e.get("isApiErrorMessage")) and e.get("error") in ("rate_limit", "authentication_failed")
     return False

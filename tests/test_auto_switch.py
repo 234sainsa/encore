@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from support import Base
-from encore import Error, auto_switch, commands, files, hooks, profiles, state, statusline, \
+from encore import Error, auto_switch, commands, dead_logins, files, hooks, profiles, state, statusline, \
     switch_signal, usage, watcher
 
 
@@ -59,6 +59,39 @@ class AutoTests(Base):
         sig = files.read_json(switch_signal.path())
         files.write_json(switch_signal.path(), dict(sig, at=sig["at"] - auto_switch.SWITCH_GRACE_SEC - 1))
         self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "b")
+
+    def expired_hook(self):
+        payload = json.dumps({"hook_event_name": "StopFailure", "error": "authentication_failed"})
+        with mock.patch("sys.stdin", io.StringIO(payload)):
+            hooks.stop_failure()
+
+    def test_an_expired_login_goes_back_to_the_account_before_it(self):
+        self.full("a", 2)
+        self.full("b", 1)
+        self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "c")
+        usage.record_usage("a", [])  # 'a' can be used again
+        self.expired_hook()  # "Login expired" with 'c'
+        self.assertEqual(profiles.current_profile(), "a")
+        self.assertIn("has expired", files.read_json(switch_signal.path())["why"])
+        self.assertEqual(dead_logins.names(), ["c"])
+        self.expired_hook()  # a late refusal made with 'c': 'a' is fine
+        self.assertEqual(dead_logins.names(), ["c"])
+        self.assertEqual(profiles.current_profile(), "a")
+        # 'c' is left out of later switches until it gets a new login.
+        sig = files.read_json(switch_signal.path())
+        files.write_json(switch_signal.path(), dict(sig, at=sig["at"] - auto_switch.SWITCH_GRACE_SEC - 1))
+        self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "b")
+        self.login("c2", "c@example.com")  # /login with 'c' replaces the saved login
+        profiles.sync_back()
+        self.assertEqual(dead_logins.names(), [])
+
+    def test_an_expired_login_stays_when_no_other_account_can_be_used(self):
+        self.full("a", 2)
+        self.full("b", 1)
+        self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "c")
+        self.expired_hook()
+        self.assertEqual(profiles.current_profile(), "c")  # 'a' and 'b' are at their limits
+        self.assertEqual(dead_logins.names(), ["c"])
 
     def test_100_percent_alone_does_not_switch(self):
         # Anthropic shows 100% a while before it refuses requests: use the account up first.

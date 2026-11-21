@@ -66,6 +66,7 @@ Anything you were typing is kept. While a subagent is shown in the session, enco
 ## Notes
 
 - A saved login lasts about one month. When it expires, run `/login` in Claude Code with the same account; encore keeps the new login by itself. (`encore use` to an expired profile offers the sign-in right away.)
+- A saved login can also stop working earlier. When Claude Code says "Login expired" right after encore switched to it, encore goes back to an account that can be used now (if there is one), leaves the expired one out of later switches, and the status line asks for `/login` with it.
 - Data is stored in `~/.encore`.
 - `encore install` adds `CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=1` to the `env` of Claude Code's settings.json. With `CLAUDE_CODE_RETRY_WATCHDOG=1`, Claude Code would otherwise wait at the usage limit until it resets instead of stopping, and nothing would switch; its subagents would wait too, still on the old account. Without the watchdog this value changes nothing. If you remove it or set your own value, encore leaves it that way.
 

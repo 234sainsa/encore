@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import time
 
-from . import IS_WIN, background, files, on_switch, switch_signal, transcript, usage
+from . import IS_WIN, auto_switch, background, files, on_switch, switch_signal, transcript, usage
 
 
 def respond(data: dict, sig: dict):
@@ -52,9 +52,14 @@ def notice(sig: dict) -> str:
 
 def _old_limit_note(sig: dict) -> str:
     """A "usage limit reached" note that Claude Code adds to the same turn was written for the old
-    login; the model would otherwise wind down and stop."""
-    return (f"If a note in this turn says the usage limit was reached, it was about '{sig.get('from')}', the "
+    login; the model would otherwise wind down and stop. After a switch away from an expired login,
+    the user has to hear that it needs /login."""
+    note = (f"If a note in this turn says the usage limit was reached, it was about '{sig.get('from')}', the "
             "login from before the switch, and does not apply now. ")
+    if auto_switch.EXPIRED_WHY in str(sig.get("why")):
+        note += (f"The saved login of '{sig.get('from')}' has expired (\"Login expired\"); the user has to run "
+                 "/login with that account before encore can switch to it again. ")
+    return note
 
 
 def type_after_switch(data: dict, sig: dict) -> bool:

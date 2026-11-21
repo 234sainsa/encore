@@ -66,6 +66,7 @@ Windows では、さらに切り替えの前から動いていた各セッショ
 ## 知っておくこと
 
 - 保存したログインは約 1 か月使えます。切れたら、Claude Code の中で同じアカウントに `/login` するだけです。新しいログインは encore が自動で保存します（切れたプロファイルへ `encore use` した時は、その場でログインもできます）。
+- 保存したログインが、期限より前に使えなくなることもあります。切り替えた先で Claude Code が「Login expired」と出したら、encore は今使えるアカウントがあればそこへ戻し、切れたアカウントはその後の切り替え先から外します。画面下には、そのアカウントで `/login` するよう出ます。
 - データは `~/.encore` に置きます。
 - `encore install` は、Claude Code の settings.json の `env` に `CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=1` を足します。`CLAUDE_CODE_RETRY_WATCHDOG=1` を使っていると、Claude Code は上限で止まらずにリセットまで待ち続け、切り替えが起きないためです（サブエージェントも、古いアカウントのまま待ち続けます）。この設定を使っていなければ、足した値は何も変えません。外したり別の値にしたりした時は、encore はそのままにします。
 

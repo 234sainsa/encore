@@ -11,17 +11,23 @@ from .lock import Lock
 
 
 def stop_failure() -> int:
-    """StopFailure (matcher rate_limit): the turn ended at the usage limit."""
+    """StopFailure (matchers rate_limit and authentication_failed): the turn ended at the usage
+    limit, or with "Login expired" (the saved login encore switched to no longer works)."""
     raw = sys.stdin.read()
     try:
         data = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError:
         return 0
-    if data.get("error") != "rate_limit":
+    error = data.get("error")
+    if error not in ("rate_limit", "authentication_failed"):
         return 0
-    files.log_event("usage limit reached (StopFailure hook)")
+    files.log_event("usage limit reached (StopFailure hook)" if error == "rate_limit"
+                    else "login expired (StopFailure hook)")
     try:
-        auto_switch.switch_if_at_limit(limit_hit=True)
+        if error == "rate_limit":
+            auto_switch.switch_if_at_limit(limit_hit=True)
+        else:
+            auto_switch.leave_expired_login()
     except Error as e:
         files.log_event(f"automatic switch failed: {e}")
     return 0

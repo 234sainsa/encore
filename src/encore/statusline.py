@@ -12,7 +12,7 @@ import sys
 import time
 from datetime import datetime
 
-from . import Error, profiles, state, usage, watcher
+from . import Error, dead_logins, profiles, state, usage, watcher
 from .lock import Lock
 
 STATUS_LABELS = {"5h": "5時間", "7d": "1週間"}
@@ -49,12 +49,13 @@ def _own_text(raw: str) -> str:
             watcher.watch_if_near_limit(windows)
         cur = profiles.current_profile()
         exp = profiles.login_expires_at(profiles.load_meta(cur)) if cur else None
-        return status_text(cur, windows, exp)
+        return status_text(cur, windows, exp, dead_logins.names())
     except Exception as e:  # never break the status line
         return f"[encore: {type(e).__name__}]"
 
 
-def status_text(profile, windows, login_expires) -> str:
+def status_text(profile, windows, login_expires, dead=()) -> str:
+    """`dead`: saved logins that Claude Code found expired (they need /login)."""
     text = f"[{profile or '保存していないログイン'}]"
     if windows:
         # Short, so that the weekly numbers are not cut off: "5時間 2%(19:30) 1週間 97%(11/6 6:00)".
@@ -65,6 +66,9 @@ def status_text(profile, windows, login_expires) -> str:
             for w in windows)
     if login_expires and login_expires - time.time() < 3 * 86400:
         text += f" · ログインの期限 {fmt_time_ja(login_expires)}（切れたら /login）"
+    for name in dead:
+        text += (" · ログインが切れています（/login）" if name == profile
+                 else f" · {name} はログインが切れています（{name} で /login）")
     return text
 
 

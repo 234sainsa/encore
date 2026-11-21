@@ -45,21 +45,25 @@ def drop_old_api_key_helper() -> None:
 
 
 def _our_hooks(cmd: str) -> dict:
+    """Our hook groups for each event (a list: StopFailure has one group per error)."""
+    stop = {"type": "command", "command": f"{cmd} hook-stop-failure"}
     return {
-        "StopFailure": {"matcher": "rate_limit",
-                        "hooks": [{"type": "command", "command": f"{cmd} hook-stop-failure"}]},
+        # The usage limit, and "Login expired" (a saved login that stopped working). One group
+        # each, so that an older install only gains the second one.
+        "StopFailure": [{"matcher": "rate_limit", "hooks": [stop]},
+                        {"matcher": "authentication_failed", "hooks": [dict(stop)]}],
         # Gives every new session the signal file to watch.
-        "SessionStart": {"hooks": [{"type": "command", "command": f"{cmd} hook-session-start"}]},
+        "SessionStart": [{"hooks": [{"type": "command", "command": f"{cmd} hook-session-start"}]}],
         # Runs in every session after a switch (even when idle): types the on-switch commands.
         # asyncRewake is for systems where typing is not supported (exit 2 = tell the model).
-        "FileChanged": {"matcher": switch_signal.path().name,
-                        "hooks": [{"type": "command", "command": f"{cmd} hook-switched",
-                                   "async": True, "asyncRewake": True,
-                                   "timeout": int(on_switch.DEFAULTS["wait_sec"]) + 60}]},
+        "FileChanged": [{"matcher": switch_signal.path().name,
+                         "hooks": [{"type": "command", "command": f"{cmd} hook-switched",
+                                    "async": True, "asyncRewake": True,
+                                    "timeout": int(on_switch.DEFAULTS["wait_sec"]) + 60}]}],
         # When the session's working folder changes, Claude Code replaces the watched files with
         # what the CwdChanged hooks answer (nothing, without this hook): switched.json would no
         # longer be watched and the session would not hear about later switches.
-        "CwdChanged": {"hooks": [{"type": "command", "command": f"{cmd} hook-cwd-changed"}]},
+        "CwdChanged": [{"hooks": [{"type": "command", "command": f"{cmd} hook-cwd-changed"}]}],
     }
 
 
@@ -106,12 +110,16 @@ def add_missing_hooks() -> None:
     hooks = s.get("hooks")
     if not isinstance(hooks, dict) or not any(_has_ours(g) for g in hooks.get("FileChanged", [])):
         return
-    missing = {event: group for event, group in _our_hooks(paths.self_command()).items()
-               if not any(_has_ours(g) for g in hooks.get(event, []))}
+    missing = {}
+    for event, groups in _our_hooks(paths.self_command()).items():
+        have = {g.get("matcher") for g in hooks.get(event, []) if _has_ours(g)}
+        lack = [g for g in groups if g.get("matcher") not in have]
+        if lack:
+            missing[event] = lack
     if not missing:
         return
-    for event, group in missing.items():
-        hooks[event] = list(hooks.get(event, [])) + [group]
+    for event, lack in missing.items():
+        hooks[event] = list(hooks.get(event, [])) + lack
     save(s)
 
 
@@ -126,8 +134,8 @@ def install() -> bool:
             st["statusline_then"] = line["command"]  # keep showing the old status line after ours
         s["statusLine"] = {"type": "command", "command": f"{cmd} statusline", "padding": line.get("padding", 0)}
         hooks = s.setdefault("hooks", {})
-        for event, group in _our_hooks(cmd).items():
-            hooks[event] = [g for g in hooks.get(event, []) if not _has_ours(g)] + [group]
+        for event, groups in _our_hooks(cmd).items():
+            hooks[event] = [g for g in hooks.get(event, []) if not _has_ours(g)] + groups
         if is_ours(s.get("apiKeyHelper")):
             del s["apiKeyHelper"]  # left by an older version (API keys are not used any more)
         save(s)

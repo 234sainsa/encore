@@ -56,7 +56,7 @@ class InstallTests(Base):
         self.quiet(commands.cmd_install)  # twice: no duplicates
         s = claude_settings.load()
         self.assertEqual(s["statusLine"]["command"], "encore statusline")
-        self.assertEqual(len(s["hooks"]["StopFailure"]), 1)
+        self.assertEqual([g["matcher"] for g in s["hooks"]["StopFailure"]], ["rate_limit", "authentication_failed"])
         self.assertEqual(len(s["hooks"]["SessionStart"]), 1)
         fc = s["hooks"]["FileChanged"][0]
         self.assertEqual(fc["matcher"], "switched.json")
@@ -99,9 +99,14 @@ class InstallTests(Base):
         self.quiet(commands.cmd_install)
         s = claude_settings.load()
         del s["hooks"]["CwdChanged"]
+        s["hooks"]["StopFailure"] = s["hooks"]["StopFailure"][:1]  # before "Login expired" was handled
         claude_settings.save(s)
         claude_settings.add_missing_hooks()
         self.assertEqual(len(claude_settings.load()["hooks"]["CwdChanged"]), 1)
+        self.assertEqual([g["matcher"] for g in claude_settings.load()["hooks"]["StopFailure"]],
+                         ["rate_limit", "authentication_failed"])
+        claude_settings.add_missing_hooks()  # nothing twice
+        self.assertEqual(len(claude_settings.load()["hooks"]["StopFailure"]), 2)
         # Not installed (after uninstall): nothing is added.
         self.quiet(commands.cmd_uninstall)
         claude_settings.add_missing_hooks()
@@ -128,7 +133,7 @@ class InstallTests(Base):
         self.assertNotIn("statusline_then", state.load())
         self.assertEqual(s["hooks"]["StopFailure"][0], other)
         self.assertEqual(s["hooks"]["StopFailure"][1]["hooks"][0]["command"], "encore hook-stop-failure")
-        self.assertEqual(len(s["hooks"]["StopFailure"]), 2)
+        self.assertEqual(len(s["hooks"]["StopFailure"]), 3)  # theirs, ours for the limit and for "Login expired"
         self.assertNotIn(paths.OLD_NAME, json.dumps(s))
 
 

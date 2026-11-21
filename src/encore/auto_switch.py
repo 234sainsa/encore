@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from . import Error, files, profiles, state, switch_signal, switching, usage
+from . import Error, dead_logins, files, profiles, state, switch_signal, switching, usage
 from .lock import Lock
 
 # A refusal that comes this soon after a switch to the account in use was most likely made with the
@@ -74,6 +74,7 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
         ready[cur] = now + 5 * 3600  # it did stop at the limit, though the numbers do not show it yet
     if ready[cur] <= now:
         return None
+    names = [n for n in names if n == cur or not dead_logins.is_dead(n)]  # they need /login first
     ready.update({n: usage.usable_from(n, now, threshold, timeout=8)[0] for n in names if n != cur})
     best = min(names, key=lambda n: (ready[n], n))
     if ready[best] >= ready[cur]:
@@ -82,4 +83,43 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
         if profiles.current_profile() != cur:
             return None  # someone switched in the meantime
         switching.switch_to(best, why=f"auto: '{cur}' reached its usage limit")
+    return best
+
+
+EXPIRED_WHY = "has expired"  # in the `why` of a switch away from an expired login
+
+
+def leave_expired_login() -> str | None:
+    """Called by the StopFailure hook when Claude Code was refused with "Login expired": mark the
+    login in use, and move back to the account the last switch came from, or another saved account,
+    when one can be used now. With none, stay (only /login helps). Returns the new account."""
+    with Lock():
+        cur = profiles.sync_back()
+    if not cur:
+        return None
+    now = time.time()
+    try:
+        sig = switch_signal.read() or {}
+    except ValueError:
+        sig = {}
+    since = now - float(sig.get("at") or 0)
+    if sig.get("to") == cur and EXPIRED_WHY in str(sig.get("why")) and since < SWITCH_GRACE_SEC:
+        # encore just left an expired login for this one: a session still sent a request with it.
+        files.log_event(f"login expired {int(since)}s after the switch to '{cur}': taken as the old login's")
+        return None
+    dead_logins.mark(cur)
+    files.log_event(f"the saved login of '{cur}' has expired; it needs /login")
+    if not state.load()["auto"].get("enabled", True):
+        return None
+    came_from = sig.get("from") if sig.get("to") == cur else None
+    others = [n for n in profiles.profile_names() if n != cur and not dead_logins.is_dead(n)]
+    usable = [n for n in others if usage.usable_from(n, now, current_threshold(), timeout=8)[0] <= now]
+    if not usable:
+        files.log_event(f"no other account can be used now; staying on '{cur}'")
+        return None
+    best = came_from if came_from in usable else sorted(usable)[0]
+    with Lock():
+        if profiles.current_profile() != cur:
+            return None  # someone switched in the meantime
+        switching.switch_to(best, why=f"auto: the login of '{cur}' {EXPIRED_WHY} (run /login with it)")
     return best
