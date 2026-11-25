@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import time
 
-from . import IS_WIN, background, dead_logins, files, limit_wait, on_switch, profiles, switch_signal, toast, transcript, usage
+from . import (IS_WIN, background, dead_logins, files, limit_wait, on_switch, profiles, state, switch_signal, toast,
+               transcript, usage)
 
 POLL_SEC = 60    # how often the waiter looks at the wait (and says it is alive)
 SLACK_SEC = 60   # how long past the reset it waits before asking Anthropic whether the limit reset
@@ -30,6 +31,7 @@ def run() -> None:
         head = "切り替えられるアカウントがありません。"
     tail = ("戻ったら、止まった会話に続きを打ちます。" if IS_WIN and text else "戻ったらお知らせします。")
     toast.show(f"encore: {name} が使用量の上限です", f"{head}{usage.fmt_time(until)} ごろ戻ります。{tail}")
+    checked = int(w["since"])  # numbers seen up to here are the ones of the refusal
     while True:
         time.sleep(POLL_SEC)
         if profiles.current_profile() != name:
@@ -40,6 +42,10 @@ def run() -> None:
             return  # a newer wait has its own waiter
         now = time.time()
         if now < until + SLACK_SEC:
+            checked, early = _lifted_early(name, now, checked)
+            if early:
+                files.log_event(f"limit wait on '{name}': the limit lifted before {usage.fmt_time(until)} ({early})")
+                break
             continue
         again, source = usage.usable_from(name, now, timeout=8)
         if again <= now or again == usage.NEVER:
@@ -56,6 +62,22 @@ def run() -> None:
 
     for pid in win_console.session_pids():
         background.start(f"limit-wait --pid {pid} --since {int(w['since'])}")
+
+
+def _lifted_early(name: str, now: float, checked: int):
+    """(when the numbers were last looked at, where they came from or "" while still at the limit).
+
+    A limit can lift before its reset time: a plan upgrade, or Anthropic resetting it. The status
+    line keeps the numbers of the account in use; when numbers newer than `checked` show no limit
+    at 100%, ask Anthropic to make sure (only then: one question per change of the numbers)."""
+    seen = state.load()["usage"].get(name) or {}
+    at = int(seen.get("at") or 0)
+    if at <= checked:
+        return checked, ""
+    if any(w["pct"] >= 100 and (w.get("resets") or 0) > now for w in seen.get("windows") or []):
+        return at, ""
+    again, source = usage.usable_from(name, now, timeout=8)
+    return at, (source if again <= now else "")
 
 
 def type_into_one(pid: int, since: int) -> None:

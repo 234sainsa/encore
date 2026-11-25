@@ -78,6 +78,37 @@ class WaiterTests(Base):
         self.assertEqual(self.started, [])
         self.assertEqual(profiles.current_profile(), "b")
 
+    def test_a_limit_that_lifts_early_ends_the_wait_early(self):
+        # e.g. a plan upgrade: the status line shows the account below its limit long before the reset
+        resets = self.begin(3)
+        real_sleep = after_reset.time.sleep
+
+        def sleep(sec):
+            real_sleep(sec)
+            if self.clock.now > resets - 2 * 3600:  # an hour into the wait
+                usage.record_usage("a", [{"label": "5h", "pct": 55.0, "resets": resets + 3600}])
+
+        with mock.patch.object(self.clock, "sleep", sleep), \
+                mock.patch.object(time, "time", lambda: self.clock.now):
+            after_reset.run()
+        self.assertLess(self.clock.now, resets - 2 * 3600 + 5 * 60)
+        self.assertIsNone(limit_wait.current())
+        self.assertEqual(len(self.started), 2)
+
+    def test_numbers_still_at_the_limit_do_not_end_the_wait(self):
+        resets = self.begin(1)
+        real_sleep = after_reset.time.sleep
+
+        def sleep(sec):
+            real_sleep(sec)
+            usage.record_usage("a", [{"label": "5h", "pct": 100.0, "resets": resets},
+                                     {"label": "7d", "pct": self.clock.now % 50, "resets": resets + 9e5}])
+
+        with mock.patch.object(self.clock, "sleep", sleep), \
+                mock.patch.object(time, "time", lambda: self.clock.now):
+            after_reset.run()
+        self.assertGreaterEqual(self.clock.now, resets)
+
     def test_still_at_a_limit_after_the_reset_waits_for_the_next(self):
         resets = self.begin(1)
         weekly = resets + 3 * 3600
