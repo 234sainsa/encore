@@ -56,6 +56,7 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
         return None  # wait until Claude Code is really refused (StopFailure)
     with Lock():
         cur = profiles.sync_back()
+        seq = _switch_seq()
     if not cur:
         return None  # the login in use is not saved: leave it alone
     # The usage requests run without the lock: they can take a while.
@@ -86,10 +87,33 @@ def switch_if_at_limit(limit_hit: bool = False) -> str | None:
             limit_wait.begin(cur, ready[cur], limit_wait.WHY_NOWHERE, refused)
         return None  # no account is better than the one in use
     with Lock():
-        if profiles.current_profile() != cur:
-            return None  # someone switched in the meantime
+        if _switched_meanwhile(cur, seq):
+            return None
         switching.switch_to(best, why=f"auto: '{cur}' reached its usage limit")
     return best
+
+
+def _switch_seq():
+    """The number of the last switch (switched.json), or None while the file is being written."""
+    try:
+        return int((switch_signal.read() or {}).get("seq") or 0)
+    except ValueError:
+        return None
+
+
+def _switched_meanwhile(cur: str, seq) -> bool:
+    """True when another switch came after this decision began (call with the Lock held). Refusals
+    come in a burst: two StopFailure hooks can decide at once, and the second must not switch again
+    from the login that the first one already left."""
+    now_cur = profiles.current_profile()
+    if now_cur != cur:
+        files.log_event(f"the login changed to '{now_cur}' while deciding; no switch from '{cur}'")
+        return True
+    now_seq = _switch_seq()
+    if seq is not None and now_seq != seq:
+        files.log_event(f"another switch (seq {now_seq}) came while deciding; no switch from '{cur}'")
+        return True
+    return False
 
 
 EXPIRED_WHY = "has expired"  # in the `why` of a switch away from an expired login
@@ -113,6 +137,7 @@ def leave_expired_login() -> str | None:
     (limit_wait) instead of asking the sessions to continue. With none, stay. Returns the new account."""
     with Lock():
         cur = profiles.sync_back()
+        seq = _switch_seq()
     if not cur:
         return None
     now = time.time()
@@ -140,8 +165,8 @@ def leave_expired_login() -> str | None:
     best = min(others, key=lambda n: (ready[n] > now, n != came_from, ready[n], n))
     at_limit = ready[best] > now
     with Lock():
-        if profiles.current_profile() != cur:
-            return None  # someone switched in the meantime
+        if _switched_meanwhile(cur, seq):
+            return None
         switching.switch_to(best, why=f"auto: the login of '{cur}' {EXPIRED_WHY} (run /login with it)"
                             + (f"; '{best}' is at its usage limit" if at_limit else ""), at_limit=at_limit)
     if at_limit:

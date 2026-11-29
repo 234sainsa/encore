@@ -60,6 +60,68 @@ class AutoTests(Base):
         files.write_json(switch_signal.path(), dict(sig, at=sig["at"] - auto_switch.SWITCH_GRACE_SEC - 1))
         self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "b")
 
+    def decide_with(self, meanwhile):
+        """Decide a switch at the limit, running `meanwhile` while its first usage request is out
+        (another StopFailure hook of the same burst deciding at the same time)."""
+        real = usage.usable_from
+        calls = []
+
+        def slow(*a, **k):
+            if not calls:
+                calls.append(1)
+                meanwhile()
+            return real(*a, **k)
+        with mock.patch.object(usage, "usable_from", slow):
+            return auto_switch.switch_if_at_limit(limit_hit=True)
+
+    def name_in_claude_json(self, name):
+        """.claude.json names `name` while the tokens stay as they are."""
+        cj = files.read_json(self.cfg / ".claude.json")
+        files.write_json(self.cfg / ".claude.json", dict(cj, oauthAccount=profiles.load_secret(name)["oauthAccount"]))
+
+    def test_two_refusals_deciding_at_once_switch_once(self):
+        # The second hook began on 'a'. The first one moved to 'c', and .claude.json still names
+        # 'a' (the tokens are already those of 'c'). The second must not switch again, and must
+        # not save the tokens of 'c' as the login of 'a'.
+        self.full("a", 2)
+        self.full("b", 1)
+        saved_a = profiles.load_secret("a")["claudeAiOauth"]
+        seq = files.read_json(switch_signal.path())["seq"]
+
+        def first_hook():
+            self.assertEqual(auto_switch.switch_if_at_limit(limit_hit=True), "c")
+            self.name_in_claude_json("a")
+
+        self.assertIsNone(self.decide_with(first_hook))
+        self.assertEqual(files.read_json(switch_signal.path())["seq"], seq + 1)  # one switch
+        self.assertEqual(profiles.current_profile(), "c")
+        self.assertEqual(profiles.load_secret("a")["claudeAiOauth"], saved_a)
+
+    def test_a_switch_that_came_and_went_while_deciding_stops_the_decision(self):
+        self.full("a", 2)
+        self.full("b", 1)
+        seq = files.read_json(switch_signal.path())["seq"]
+
+        def away_and_back():
+            self.quiet(commands.cmd_use, "c")
+            self.quiet(commands.cmd_use, "a")
+
+        self.assertIsNone(self.decide_with(away_and_back))
+        self.assertEqual(profiles.current_profile(), "a")
+        self.assertEqual(files.read_json(switch_signal.path())["seq"], seq + 2)
+
+    def test_tokens_named_for_another_account_are_not_saved_under_it(self):
+        self.quiet(commands.cmd_use, "b")
+        saved_a = profiles.load_secret("a")["claudeAiOauth"]
+        self.name_in_claude_json("a")
+        self.assertEqual(profiles.current_profile(), "b")
+        self.assertEqual(profiles.sync_back(), "b")
+        self.assertEqual(profiles.load_secret("a")["claudeAiOauth"], saved_a)
+        # The account of the tokens is put back: tokens refreshed later go to 'b'.
+        cj = files.read_json(self.cfg / ".claude.json")
+        self.assertEqual(cj["oauthAccount"]["emailAddress"], "b@example.com")
+        self.assertEqual(cj["numStartups"], 7)  # the rest of the file stays
+
     def expired_hook(self):
         payload = json.dumps({"hook_event_name": "StopFailure", "error": "authentication_failed"})
         with mock.patch("sys.stdin", io.StringIO(payload)):

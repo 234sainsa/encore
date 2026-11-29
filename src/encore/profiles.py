@@ -130,10 +130,34 @@ def find_profile_for(oauth_account: dict | None):
     return None
 
 
+def _profile_with_tokens(oauth: dict | None):
+    """The profile whose saved tokens are these, or None."""
+    token = (oauth or {}).get("refreshToken")
+    if not token:
+        return None
+    for name in profile_names():
+        if (load_secret(name).get("claudeAiOauth") or {}).get("refreshToken") == token:
+            return name
+    return None
+
+
+def _live_profile(oauth: dict | None, oauth_account: dict | None):
+    """(the profile of the live login, True when .claude.json names another account).
+
+    The oauthAccount in .claude.json names the account, but right after a switch it can still name
+    the account from before it while the tokens are already the new ones. Tokens that are exactly
+    the ones saved for a profile win: encore put them there."""
+    named = find_profile_for(oauth_account)
+    by_tokens = _profile_with_tokens(oauth)
+    if by_tokens and by_tokens != named:
+        return by_tokens, True
+    return named, False
+
+
 def current_profile():
     """The saved account that Claude Code uses now, or None."""
-    _, _, oauth_account = credentials.read_live_login()
-    return find_profile_for(oauth_account)
+    _, oauth, oauth_account = credentials.read_live_login()
+    return _live_profile(oauth, oauth_account)[0]
 
 
 def sync_back():
@@ -145,9 +169,19 @@ def sync_back():
     _, oauth, oauth_account = credentials.read_live_login()
     if not oauth or not oauth_account:
         return None
-    name = find_profile_for(oauth_account)
+    name, mismatched = _live_profile(oauth, oauth_account)
     if not name:
         return None
+    if mismatched:
+        # The tokens are the ones saved for `name`: nothing to copy. Saving them under the account
+        # that .claude.json names would put this login in the other account's profile. Put the
+        # account of these tokens back, so that the tokens Claude Code refreshes later are kept
+        # in the right profile.
+        files.log_event(f"the live login is '{name}', but .claude.json named another account; put back '{name}'")
+        saved_account = load_secret(name).get("oauthAccount")
+        if saved_account:
+            credentials.set_oauth_account(saved_account)
+        return name
     secret = load_secret(name)
     if secret.get("claudeAiOauth") != oauth or secret.get("oauthAccount") != oauth_account:
         meta = load_meta(name)

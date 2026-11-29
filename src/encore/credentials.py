@@ -110,10 +110,11 @@ def replace_live_login(oauth: dict, oauth_account: dict | None) -> None:
     creds["claudeAiOauth"] = oauth  # other keys (MCP logins etc.) stay
     live.write(creds)
     if oauth_account:
-        _set_oauth_account(oauth_account)
+        set_oauth_account(oauth_account)
 
 
-def _set_oauth_account(oauth_account: dict) -> None:
+def set_oauth_account(oauth_account: dict) -> None:
+    """Write the account of the live login into .claude.json (the tokens stay as they are)."""
     path = paths.claude_json_path()
     data = files.read_json(path, {}) or {}
     if data.get("oauthAccount") != oauth_account:
